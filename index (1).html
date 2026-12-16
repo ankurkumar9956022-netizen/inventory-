@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Inventory</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b2a5b">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jsbarcode/3.11.6/JsBarcode.all.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<style>
+:root{--n:#0b2a5b;--n2:#16408a;--bg:#f2f5fa;--c:#fff;--t:#14213d;--m:#6b7a99;--ok:#1b9e5a;--bad:#d64045;--w:#e0891b;--b:#dde4f0}
+*{box-sizing:border-box}body{margin:0;font:15px system-ui,sans-serif;background:var(--bg);color:var(--t);padding-bottom:20px}
+header{background:var(--n);color:#fff;padding:12px 14px;font-weight:700;font-size:17px}
+nav{display:flex;overflow-x:auto;background:var(--n);position:sticky;top:0;z-index:5}
+nav button{flex:1 0 auto;background:none;border:0;color:#b9c6e4;padding:11px 12px;font-size:13px;white-space:nowrap;border-bottom:3px solid transparent}
+nav button.on{color:#fff;border-color:#fff}
+main{padding:12px;max-width:760px;margin:auto}
+.card{background:var(--c);border-radius:14px;padding:12px;margin-bottom:10px;box-shadow:0 1px 3px #0b2a5b14}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stat{background:var(--c);border-radius:14px;padding:12px;box-shadow:0 1px 3px #0b2a5b14}
+.stat b{display:block;font-size:22px;color:var(--n)}.stat span{color:var(--m);font-size:12px}
+h3{margin:4px 0 8px;font-size:15px;color:var(--n)}
+input,select,button.b{font:inherit;width:100%;padding:11px;border:1px solid var(--b);border-radius:10px;margin:3px 0 8px;background:#fff}
+button.b{background:var(--n);color:#fff;border:0;font-weight:600;margin:3px 0}
+button.b.s{background:#e8eefb;color:var(--n)}button.b.d{background:var(--bad)}button.b.g{background:var(--ok)}
+.row{display:flex;gap:8px;align-items:center}.row>*{flex:1}.row>.fit{flex:0 0 auto;width:auto}
+.item{display:flex;justify-content:space-between;gap:8px;padding:9px 0;border-bottom:1px solid var(--b)}.item:last-child{border:0}
+.m{color:var(--m);font-size:12px}.tag{display:inline-block;padding:2px 8px;border-radius:20px;font-size:11px;font-weight:700}
+.low{background:#fdf0dc;color:var(--w)}.out{background:#fbe3e4;color:var(--bad)}.okt{background:#dff3e8;color:var(--ok)}.rev{background:#e6e9f0;color:var(--m)}
+.chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px}.chip{flex:0 0 auto;padding:7px 12px;border-radius:20px;background:#e8eefb;color:var(--n);border:0;font-size:13px}.chip.on{background:var(--n);color:#fff}
+#reader{width:100%;min-height:240px;background:#000;border-radius:14px;overflow:hidden}
+#res{border-radius:14px;padding:14px;margin:10px 0;font-size:16px;display:none}#res.ok{display:block;background:#dff3e8}#res.err{display:block;background:#fbe3e4}
+#modal{display:none;position:fixed;inset:0;background:#0008;z-index:20;overflow:auto;padding:12px}
+#modal>div{background:#fff;border-radius:16px;padding:14px;max-width:520px;margin:20px auto}
+#cf{display:none;position:fixed;inset:0;background:#0009;z-index:40;align-items:center;justify-content:center;padding:16px}#cf>div{background:#fff;border-radius:16px;padding:16px;width:100%;max-width:360px;text-align:center}
+#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--n);color:#fff;padding:10px 16px;border-radius:22px;z-index:30;display:none}
+svg.bc{max-width:100%}.ctr{text-align:center}
+#print{display:none}
+@media print{body>*:not(#print){display:none!important}#print{display:grid;grid-template-columns:repeat(3,1fr);gap:4mm}
+.lab{display:flex;align-items:center;justify-content:center;border:1px dashed #999;padding:2mm;text-align:center;break-inside:avoid;font-size:10pt;height:36mm;overflow:hidden}
+.lab svg{width:100%;height:28mm}@page{size:A4;margin:8mm}}
+</style></head><body>
+<header>📦 Inventory</header>
+<nav id="nav"></nav><main id="v"></main>
+<div id="modal"><div id="mb"></div></div><div id="cf"></div><div id="toast"></div><div id="print"></div>
+<script>
+const PAGE=21,CUR='₹',$=s=>document.querySelector(s);
+let DB,P=[],S=[],SI=[],tab='dash',sel=new Set(),scn=null,last={c:'',t:0},busy=false,selPid=null;
+const TABS=[['dash','Dashboard'],['in','Stock In'],['out','Stock Out'],['prod','Products'],['sales','Sales'],['bk','Backup']];
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad=n=>String(n).padStart(2,'0'),ymd=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+const uid=p=>p+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const money=n=>CUR+(+n).toFixed(2);
+let PS={c:4,h:22};try{Object.assign(PS,JSON.parse(localStorage.ps))}catch(e){}
+const perPage=()=>PS.c*Math.max(1,Math.floor(284/(PS.h+3)));
+const psUI=()=>`<div class="row"><label class="m">Columns<select onchange="ps('c',+this.value)">${[2,3,4,5].map(n=>`<option ${PS.c==n?'selected':''}>${n}</option>`).join('')}</select></label><label class="m">Label height (mm)<input type="number" min="12" max="60" value="${PS.h}" onchange="ps('h',+this.value)"></label></div><div class="m">≈ <b class="pp">${perPage()}</b> labels per A4 page</div>`;
+function ps(k,v){if(k==='h')v=Math.min(60,Math.max(12,v||22));PS[k]=v;try{localStorage.ps=JSON.stringify(PS)}catch(e){}document.querySelectorAll('.pp').forEach(e=>e.textContent=perPage())}
+function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(t.h);t.h=setTimeout(()=>t.style.display='none',2500)}
+/* ---------- DB ---------- */
+function openDB(){return new Promise((res,rej)=>{const r=indexedDB.open('inv',1);r.onupgradeneeded=()=>{const d=r.result;['products','stockins','sales'].forEach(n=>d.createObjectStore(n,{keyPath:'id'}));d.createObjectStore('meta',{keyPath:'k'})};r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
+const rq=r=>new Promise((s,j)=>{r.onsuccess=()=>s(r.result);r.onerror=()=>j(r.error)});
+const all=n=>rq(DB.transaction(n).objectStore(n).getAll());
+function T(names,fn){return new Promise((res,rej)=>{const t=DB.transaction(names,'readwrite');let out;fn(t,v=>out=v);t.oncomplete=()=>res(out);t.onerror=t.onabort=()=>rej(t.error||new Error('DB error'))})}
+async function load(){[P,S,SI]=await Promise.all([all('products'),all('sales'),all('stockins')]);P.sort((a,b)=>a.name.localeCompare(b.name));S.sort((a,b)=>b.ts.localeCompare(a.ts))}
+const addProduct=d=>T(['products','stockins','meta'],(t,set)=>{const m=t.objectStore('meta');m.get('ctr').onsuccess=e=>{const c=(e.target.result?.v||10000000)+1;m.put({k:'ctr',v:c});
+ const p={id:uid('P'),barcode:String(c),name:d.name,cat:d.cat,cost:d.cost,sell:d.sell,low:d.low,stock:d.stock};t.objectStore('products').add(p);
+ if(d.stock>0)t.objectStore('stockins').add({id:uid('I'),pid:p.id,name:p.name,qty:d.stock,date:ymd(new Date()),ts:new Date().toISOString(),note:'Opening stock'});set(p)}});
+const editProduct=(id,d)=>T(['products','stockins'],(t,set)=>{const s=t.objectStore('products');s.get(id).onsuccess=e=>{const p=e.target.result,df=d.stock-p.stock;Object.assign(p,{name:d.name,cat:d.cat,cost:d.cost,sell:d.sell,low:d.low,stock:d.stock});s.put(p);if(df)t.objectStore('stockins').add({id:uid('I'),pid:id,name:p.name,qty:df,date:ymd(new Date()),ts:new Date().toISOString(),note:'Adjustment'});set(p)}});
+const editSI=(id,q,date)=>T(['products','stockins'],(t,set)=>{const si=t.objectStore('stockins');si.get(id).onsuccess=e=>{const i=e.target.result,ps=t.objectStore('products');ps.get(i.pid).onsuccess=e2=>{const p=e2.target.result,n=p.stock+q-i.qty;if(n<0)return set({err:'Would make stock negative'});p.stock=n;ps.put(p);i.qty=q;i.date=date;i.edited=new Date().toISOString();si.put(i);set({ok:1})}}});
+const editSale=(id,d)=>T(['sales'],(t,set)=>{const ss=t.objectStore('sales');ss.get(id).onsuccess=e=>{const x=e.target.result;if(x.status!=='COMPLETED')return set({err:'Reversed sales cannot be edited'});const dt=new Date(d.date+'T'+d.tm);Object.assign(x,{price:d.price,cost:d.cost,total:d.price*x.qty,profit:(d.price-d.cost)*x.qty,date:d.date,time:dt.toLocaleTimeString(),ts:dt.toISOString(),edited:new Date().toISOString()});ss.put(x);set({ok:1})}});
+const stockIn=(id,q,date)=>T(['products','stockins'],(t,set)=>{const s=t.objectStore('products');s.get(id).onsuccess=e=>{const p=e.target.result;p.stock+=q;s.put(p);t.objectStore('stockins').add({id:uid('I'),pid:id,name:p.name,qty:q,date,ts:new Date().toISOString(),note:'Stock in'});set(p)}});
+const sellOne=code=>T(['products','sales'],(t,set)=>{const ps=t.objectStore('products');ps.getAll().onsuccess=e=>{const p=e.target.result.find(x=>x.barcode===code);
+ if(!p)return set({err:'Unknown barcode: '+code});if(p.stock<=0)return set({err:p.name+' is OUT OF STOCK',p});
+ p.stock--;ps.put(p);const n=new Date(),s={id:uid('S'),pid:p.id,name:p.name,barcode:p.barcode,qty:1,price:p.sell,cost:p.cost,total:p.sell,profit:p.sell-p.cost,ts:n.toISOString(),date:ymd(n),time:n.toLocaleTimeString(),status:'COMPLETED'};
+ t.objectStore('sales').add(s);set({ok:1,p,s})}});
+const reverse=id=>T(['products','sales'],(t,set)=>{const ss=t.objectStore('sales');ss.get(id).onsuccess=e=>{const s=e.target.result;if(!s||s.status==='REVERSED')return set({err:'Already reversed'});
+ const ps=t.objectStore('products');ps.get(s.pid).onsuccess=e2=>{const p=e2.target.result;if(p){p.stock+=s.qty;ps.put(p)}s.status='REVERSED';s.revTs=new Date().toISOString();ss.put(s);set({ok:1})}}});
+/* ---------- helpers ---------- */
+const st=p=>p.stock<=0?'<span class="tag out">Out of stock</span>':p.stock<=p.low?'<span class="tag low">Low</span>':'<span class="tag okt">OK</span>';
+const live=S2=>S2.filter(s=>s.status==='COMPLETED');
+const bcs=(root=document)=>root.querySelectorAll('svg[data-bc]').forEach(s=>{try{JsBarcode(s,s.dataset.bc,{format:'CODE128',height:+(s.dataset.h||50),width:+(s.dataset.w||2),fontSize:14,margin:4,displayValue:true})}catch(e){}});
+const bcSvg=(c,h,w)=>`<svg class="bc" data-bc="${esc(c)}" data-h="${h||50}" data-w="${w||2}"></svg>`;
+function nav(){$('#nav').innerHTML=TABS.map(([k,l])=>`<button class="${k===tab?'on':''}" onclick="go('${k}')">${l}</button>`).join('')}
+async function go(k){await stopScan();tab=k;nav();await load();render();scrollTo(0,0)}
+function render(){const f={dash,in:vIn,out:vOut,prod:vProd,sales:vSales,bk:vBk}[tab];$('#v').innerHTML=f();bcs($('#v'));if(tab==='prod')listProd();if(tab==='sales')listSales()}
+/* ---------- dashboard ---------- */
+function dash(){const td=ymd(new Date()),ts=live(S).filter(s=>s.date===td);const low=P.filter(p=>p.stock>0&&p.stock<=p.low),out=P.filter(p=>p.stock<=0);
+ const card=(v,l)=>`<div class="stat"><b>${v}</b><span>${l}</span></div>`;
+ return `<div class="grid">${card(P.length,'Total Products')}${card(P.reduce((a,p)=>a+p.stock,0),'Total Stock Units')}${card(money(ts.reduce((a,s)=>a+s.total,0)),"Today's Revenue")}${card(ts.reduce((a,s)=>a+s.qty,0),"Today's Units Sold")}${card(money(ts.reduce((a,s)=>a+s.profit,0)),"Today's Profit")}${card(low.length,'Low-Stock')}${card(out.length,'Out of Stock')}</div>
+ <div class="card" style="margin-top:10px"><h3>Recent sales</h3>${S.slice(0,8).map(s=>`<div class="item"><div>${esc(s.name)} ${s.status==='REVERSED'?'<span class="tag rev">REVERSED</span>':''}<div class="m">${s.date} ${esc(s.time)}</div></div><b>${money(s.total)}</b></div>`).join('')||'<div class="m">No sales yet</div>'}</div>
+ <div class="card"><h3>Low-stock products</h3>${[...out,...low].map(p=>`<div class="item"><div>${esc(p.name)}<div class="m">Alert at ${p.low}</div></div><div>${p.stock} ${st(p)}</div></div>`).join('')||'<div class="m">All good ✓</div>'}</div>
+ <div class="card"><h3>Stock overview</h3>${P.map(p=>`<div class="item"><div>${esc(p.name)}</div><div>${p.stock} ${st(p)}</div></div>`).join('')||'<div class="m">No products</div>'}</div>`}
+/* ---------- stock in ---------- */
+function vIn(){if(!P.find(p=>p.id===selPid))selPid=P[0]?.id;if(!P.length)return '<div class="card">Add a product first.</div>';const p=P.find(x=>x.id===selPid);
+ return `<div class="card"><h3>Select product</h3><div class="chips">${P.map(x=>`<button class="chip ${x.id===selPid?'on':''}" onclick="selPid='${x.id}';render()">${esc(x.name)}</button>`).join('')}</div>
+ <div class="ctr"><b>${esc(p.name)}</b><div>Available: <b>${p.stock}</b> ${st(p)}</div>${bcSvg(p.barcode)}<button class="chip" onclick="pform('${p.id}')">✏️ Edit product</button></div></div>
+ <div class="card"><h3>Receive stock</h3><label class="m">Quantity</label><input id="iq" type="number" min="1" step="1" inputmode="numeric"><label class="m">Date</label><input id="id" type="date" value="${ymd(new Date())}"><button class="b g" onclick="doIn()">Add stock</button></div>
+ <div class="card"><h3>Recent stock-ins</h3>${SI.filter(i=>i.pid===p.id).sort((a,b)=>b.ts.localeCompare(a.ts)).slice(0,10).map(i=>`<div class="item"><span>${i.date} · ${esc(i.note)}</span><span><b>${i.qty>0?'+':''}${i.qty}</b> <button class="chip" onclick="siForm('${i.id}')">Edit</button></span></div>`).join('')||'<div class="m">None</div>'}</div>`}
+async function doIn(){const q=+$('#iq').value,d=$('#id').value;if(!Number.isInteger(q)||q<1)return toast('Enter a whole quantity ≥ 1');if(!d)return toast('Pick a date');await stockIn(selPid,q,d);toast('Stock added');await load();render()}
+/* ---------- stock out ---------- */
+function vOut(){return `<div class="card"><div id="reader"></div><div class="row" style="margin-top:8px"><button class="b" id="sb" onclick="startScan()">▶ Start camera</button><button class="b s" onclick="stopScan()">■ Stop</button></div>
+ <div class="m">Each successful scan sells exactly 1 unit. Camera needs HTTPS or localhost.</div></div><div id="res"></div>
+ <div class="card"><h3>Manual entry</h3><div class="row"><input id="mc" placeholder="Barcode number" inputmode="numeric" style="margin:0"><button class="b fit" style="width:90px" onclick="manual()">Sell 1</button></div></div>`}
+function showRes(r){const e=$('#res');if(!e)return;if(r.err){e.className='err';e.innerHTML='❌ '+esc(r.err)}else{e.className='ok';e.innerHTML=`✅ <b>Sold 1 × ${esc(r.p.name)}</b><br>Price: ${money(r.p.sell)}<br>Remaining stock: <b>${r.p.stock}</b> ${r.p.stock<=r.p.low?'⚠️ low':''}`}
+ if(navigator.vibrate)navigator.vibrate(r.err?[80,60,80]:60)}
+async function handle(code){code=String(code).trim();const n=Date.now();if(busy||(code===last.c&&n-last.t<3000))return;busy=true;last={c:code,t:n};
+ try{const p=(await all('products')).find(x=>x.barcode===code);
+  if(!p)showRes({err:'Unknown barcode: '+code});
+  else if(p.stock<=0)showRes({err:p.name+' is OUT OF STOCK',p});
+  else if(await confirmSale(p))showRes(await sellOne(code));
+  else showRes({err:'Cancelled - nothing sold'})}
+ catch(e){showRes({err:'Save failed: '+e.message})}
+ last.t=Date.now();setTimeout(()=>busy=false,500)}
+function confirmSale(p){return new Promise(res=>{let n=5;const m=$('#cf');m.innerHTML=`<div><h3>Confirm sale</h3><div style="font-size:19px"><b>${esc(p.name)}</b></div><div>Qty: <b>1</b> · In stock: ${p.stock}</div><div class="m" id="cd" style="margin:8px 0">Auto-selling in 5s</div><div class="row"><button class="b d" id="cx">Cancel</button><button class="b g" id="ck">OK</button></div></div>`;m.style.display='flex';
+ const end=v=>{clearInterval(h);m.style.display='none';res(v)};
+ const h=setInterval(()=>{n--;$('#cd').textContent='Auto-selling in '+n+'s';if(n<=0)end(true)},1000);
+ $('#cx').onclick=()=>end(false);$('#ck').onclick=()=>end(true)})}
+const manual=()=>{const c=$('#mc').value.trim();if(!c)return toast('Enter barcode');last={c:'',t:0};handle(c);$('#mc').value=''};
+async function startScan(){if(scn)return;if(!window.isSecureContext||!navigator.mediaDevices)return showRes({err:'Camera is blocked because this page was opened from: '+location.href.slice(0,60)+' — Chrome only allows the camera on http://localhost or https. Run the Termux server and open http://localhost:8000/inventory.html'});if(!window.Html5Qrcode)return showRes({err:'Scanner library not loaded. Connect to internet once and reload.'});
+ try{scn=new Html5Qrcode('reader',{formatsToSupport:[Html5QrcodeSupportedFormats.CODE_128],experimentalFeatures:{useBarCodeDetectorIfSupported:true},verbose:false});
+ await scn.start({facingMode:'environment'},{fps:10,qrbox:(w,h)=>({width:Math.floor(w*.85),height:Math.floor(h*.5)})},c=>handle(c),()=>{})}
+ catch(e){scn=null;showRes({err:/Permission|NotAllowed/i.test(e)?'Camera permission denied. Tap the 🔒 icon left of the address bar → Permissions → Camera → Allow (or Chrome ⋮ → Settings → Site settings → Camera), then reload.':'Cannot start camera: '+e+' (HTTPS or localhost required)'})}}
+async function stopScan(){if(scn){try{await scn.stop();scn.clear()}catch(e){}scn=null}}
+/* ---------- products ---------- */
+function vProd(){return `<div class="row"><button class="b" onclick="pform()">+ Add product</button><button class="b s" onclick="printSel()">🖨 Print selected</button><button class="b s" onclick="printSel(1)">📄 Fill A4</button></div>
+ <div class="row"><input id="pq" placeholder="Search name or barcode" oninput="listProd()"><input id="cp" type="number" min="1" value="1" style="max-width:80px" title="Copies per product"></div><div class="m" style="margin-bottom:6px">Right box = copies of each label</div><div class="card">${psUI()}</div><div id="pl"></div>`}
+function listProd(){const q=($('#pq').value||'').toLowerCase();$('#pl').innerHTML=P.filter(p=>p.name.toLowerCase().includes(q)||p.barcode.includes(q)||(p.cat||'').toLowerCase().includes(q)).map(p=>`<div class="card row"><input type="checkbox" class="fit" style="width:22px" ${sel.has(p.id)?'checked':''} onchange="this.checked?sel.add('${p.id}'):sel.delete('${p.id}')"><div onclick="pdet('${p.id}')" style="flex:1"><b>${esc(p.name)}</b><div class="m">${esc(p.cat)} · ${p.barcode} · ${money(p.sell)}</div></div><div class="fit ctr"><b>${p.stock}</b><br>${st(p)}</div><button class="chip fit" onclick="pform('${p.id}')">✏️</button></div>`).join('')||'<div class="m">No products</div>'}
+const modal=h=>{$('#mb').innerHTML=h;$('#modal').style.display='block';bcs($('#mb'))},close=()=>$('#modal').style.display='none';
+function pform(id){const p=P.find(x=>x.id===id)||{};modal(`<h3>${id?'Edit':'Add'} product</h3><input id="fn" placeholder="Product name" value="${esc(p.name)}">${id?`<input id="fc" placeholder="Category" value="${esc(p.cat)}">`:''}
+ ${id?`<input id="fp" type="number" min="0" step="0.01" placeholder="Purchase price" value="${p.cost??''}"><input id="fs" type="number" min="0" step="0.01" placeholder="Selling price" value="${p.sell??''}">`:''}
+ <label class="m">${id?'Current stock (changes are logged as an adjustment)':'Opening stock'}</label><input id="fo" type="number" min="0" step="1" value="${p.stock??''}"><input id="fl" type="number" min="0" step="1" placeholder="Low-stock alert limit" value="${p.low??''}">
+ ${id?`<div class="m">Barcode ${p.barcode} never changes.</div>`:'<div class="m">Barcode is generated automatically.</div>'}<div class="row"><button class="b s" onclick="close()">Cancel</button><button class="b" onclick="saveP('${id||''}')">Save</button></div>`)}
+async function saveP(id){const d={name:$('#fn').value.trim(),cat:id?$('#fc').value.trim():'',cost:id?+$('#fp').value:0,sell:id?+$('#fs').value:0,low:+$('#fl').value,stock:+($('#fo').value||0)};
+ if(!d.name)return toast('Name required');if(!(d.cost>=0)||!(d.sell>=0)||(id&&($('#fp').value===''||$('#fs').value==='')))return toast('Enter valid prices');
+ if(!Number.isInteger(d.low)||d.low<0)return toast('Alert limit must be a whole number ≥ 0');if(!Number.isInteger(d.stock)||d.stock<0)return toast('Opening stock must be a whole number ≥ 0');
+ if(id)await editProduct(id,d);else await addProduct(d);close();toast('Saved');await load();render()}
+function pdet(id){const p=P.find(x=>x.id===id),ss=S.filter(s=>s.pid===id);modal(`<h3>${esc(p.name)}</h3><div class="ctr">${bcSvg(p.barcode)}</div>
+ <p>Category: ${esc(p.cat)||'-'}<br>Purchase: ${money(p.cost)} · Selling: ${money(p.sell)}<br>Stock: <b>${p.stock}</b> ${st(p)} · Alert limit: ${p.low}</p>
+ ${psUI()}<div class="m">Number of labels to print</div><div class="row"><input id="dc" type="number" min="1" value="1" style="max-width:90px"><button class="b s" onclick="doPrint([['${id}',Math.max(1,Math.floor(+$('#dc').value)||1)]])">🖨 Print</button><button class="b s" onclick="doPrint([['${id}',perPage()]])">📄 Fill A4 (<span class="pp">${perPage()}</span>)</button></div><div class="row"><button class="b s" onclick="pform('${id}')">Edit</button><button class="b" onclick="close()">Close</button></div>
+ <h3>Sales history (${live(ss).length} sold)</h3>${ss.slice(0,30).map(s=>`<div class="item"><span>${s.date} ${esc(s.time)} ${s.status==='REVERSED'?'<span class="tag rev">REVERSED</span>':''}</span><b>${money(s.total)}</b></div>`).join('')||'<div class="m">No sales</div>'}`)}
+function printSel(fill){if(!sel.size)return toast('Tick products first');const c=fill?perPage():Math.max(1,Math.floor(+$('#cp').value)||1);doPrint([...sel].map(i=>[i,c]))}
+function doPrint(list){const h=[];list.forEach(([id,c])=>{const p=P.find(x=>x.id===id);if(p)for(let i=0;i<c;i++)h.push(`<div class="lab" style="height:${PS.h}mm"><svg style="height:${PS.h-4}mm" data-bc="${p.barcode}" data-h="60" data-w="2"></svg></div>`)});
+ $('#print').style.cssText=`grid-template-columns:repeat(${PS.c},1fr);gap:3mm`;$('#print').innerHTML=h.join('');bcs($('#print'));setTimeout(()=>print(),300)}
+/* ---------- sales ---------- */
+function vSales(){return `<div class="card"><div class="row"><input id="sf" type="date" oninput="listSales()"><input id="stt" type="date" oninput="listSales()"></div><input id="sq" placeholder="Search name or barcode" oninput="listSales()">
+ <div class="row"><button class="b s" onclick="sf.value=stt.value=ymd(new Date());listSales()">Today</button><button class="b s" onclick="sf.value=stt.value=sq.value='';listSales()">Clear</button><button class="b" onclick="csv()">Export CSV</button></div><div id="tot" style="margin-top:6px"></div></div><div id="sl"></div>`}
+let SF=[];function listSales(){const a=$('#sf').value,b=$('#stt').value,q=$('#sq').value.toLowerCase();SF=S.filter(s=>(!a||s.date>=a)&&(!b||s.date<=b)&&(!q||s.name.toLowerCase().includes(q)||s.barcode.includes(q)));const L=live(SF);
+ $('#tot').innerHTML=`Revenue: <b>${money(L.reduce((x,s)=>x+s.total,0))}</b> · Profit: <b>${money(L.reduce((x,s)=>x+s.profit,0))}</b> · Units: <b>${L.reduce((x,s)=>x+s.qty,0)}</b>`;
+ $('#sl').innerHTML=SF.map(s=>`<div class="card"><div class="row"><b>${esc(s.name)}</b><span class="fit tag ${s.status==='REVERSED'?'rev':'okt'}">${s.status}</span></div><div class="m">${s.barcode} · ${s.date} ${esc(s.time)}<br>Qty ${s.qty} × ${money(s.price)} = <b>${money(s.total)}</b> · Cost ${money(s.cost)} · Profit ${money(s.profit)}${s.revTs?'<br>Reversed: '+new Date(s.revTs).toLocaleString():''}</div>
+ ${s.status==='COMPLETED'?`<div class="row"><button class="b s" onclick="saleForm('${s.id}')">✏️ Edit</button><button class="b d" onclick="rev('${s.id}')">Reverse sale</button></div>`:''}</div>`).join('')||'<div class="m">No sales found</div>'}
+function siForm(id){const i=SI.find(x=>x.id===id);modal(`<h3>Edit stock-in</h3><div class="m">${esc(i.name)}</div><label class="m">Quantity (use a negative number for a reduction)</label><input id="eq" type="number" step="1" value="${i.qty}"><label class="m">Date</label><input id="ed" type="date" value="${i.date}"><div class="row"><button class="b s" onclick="close()">Cancel</button><button class="b" onclick="saveSI('${id}')">Save</button></div>`)}
+async function saveSI(id){const q=+$('#eq').value,d=$('#ed').value;if(!Number.isInteger(q)||q===0||!d)return toast('Enter a valid quantity and date');const r=await editSI(id,q,d);if(r.err)return toast(r.err);close();toast('Updated');await load();render()}
+function saleForm(id){const s=S.find(x=>x.id===id),d=new Date(s.ts);modal(`<h3>Edit sale</h3><div class="m">${esc(s.name)} · ${s.barcode}</div><label class="m">Selling price</label><input id="ep" type="number" min="0" step="0.01" value="${s.price}"><label class="m">Purchase price</label><input id="ec" type="number" min="0" step="0.01" value="${s.cost}"><label class="m">Date</label><input id="ed" type="date" value="${s.date}"><label class="m">Time</label><input id="et" type="time" value="${pad(d.getHours())}:${pad(d.getMinutes())}"><div class="row"><button class="b s" onclick="close()">Cancel</button><button class="b" onclick="saveSale('${id}')">Save</button></div>`)}
+async function saveSale(id){const p=+$('#ep').value,c=+$('#ec').value,d=$('#ed').value,tm=$('#et').value;if(!(p>=0)||!(c>=0)||$('#ep').value===''||$('#ec').value===''||!d||!tm)return toast('Enter valid values');const r=await editSale(id,{price:p,cost:c,date:d,tm});if(r.err)return toast(r.err);close();toast('Sale updated');await load();listSales()}
+async function rev(id){if(!confirm('Reverse this sale? Stock will be restored.'))return;const r=await reverse(id);if(r.err)toast(r.err);else toast('Sale reversed');await load();listSales()}
+function dl(name,type,txt){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4000)}
+function csv(){const q=v=>'"'+String(v).replace(/"/g,'""')+'"';dl('sales-'+ymd(new Date())+'.csv','text/csv',['Product,Barcode,Qty,Price,Total,Purchase Price,Profit,Date,Time,Status,Transaction ID'].concat(SF.map(s=>[q(s.name),q(s.barcode),s.qty,s.price,s.total,s.cost,s.profit,s.date,q(s.time),s.status,s.id].join(','))).join('\n'))}
+/* ---------- backup ---------- */
+function vBk(){return `<div class="card"><h3>Export backup</h3><p class="m">Products, stock-ins, sales and reversals as one JSON file.</p><button class="b" onclick="exp()">Download backup</button></div>
+ <div class="card"><h3>Restore backup</h3><p class="m">Replaces ALL current data.</p><input type="file" id="rf" accept=".json,application/json"><button class="b d" onclick="restore()">Restore</button></div>
+ <div class="card"><h3>Camera requirement</h3><p class="m">Scanning only works on HTTPS or http://localhost. Opening this file directly (file://) will block the camera.</p></div>`}
+async function exp(){const meta=await all('meta');dl('inventory-backup-'+ymd(new Date())+'.json','application/json',JSON.stringify({v:1,at:new Date().toISOString(),products:P,stockins:SI,sales:S,meta}))}
+async function restore(){const f=$('#rf').files[0];if(!f)return toast('Choose a file');let d;try{d=JSON.parse(await f.text());if(!Array.isArray(d.products)||!Array.isArray(d.sales)||!Array.isArray(d.stockins))throw 0}catch(e){return toast('Invalid backup file')}
+ if(!confirm('Replace ALL existing data with this backup?'))return;const mx=Math.max(10000000,...d.products.map(p=>+p.barcode||0));const meta=(d.meta||[]).filter(m=>m.k!=='ctr').concat([{k:'ctr',v:Math.max(mx,(d.meta||[]).find(m=>m.k==='ctr')?.v||0)}]);
+ await T(['products','stockins','sales','meta'],t=>{[['products',d.products],['stockins',d.stockins],['sales',d.sales],['meta',meta]].forEach(([n,a])=>{const s=t.objectStore(n);s.clear();a.forEach(x=>s.put(x))})});toast('Restored');await load();render()}
+/* ---------- init ---------- */
+if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{});
+$('#modal').onclick=e=>{if(e.target.id==='modal')close()};
+(async()=>{try{DB=await openDB();if(navigator.storage?.persist)navigator.storage.persist()}catch(e){$('#v').innerHTML='<div class="card">Database unavailable: '+esc(e)+'</div>';return}await load();nav();render()})();
+</script></body></html>
